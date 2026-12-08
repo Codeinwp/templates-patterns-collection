@@ -13,7 +13,7 @@ export const SITES = sites;
 
 // Must match TPC_E2E_CONTENT_XML_URL in mu-plugins/tpc-e2e.php, which serves
 // tests/fixtures/export.xml for this URL.
-export const CONTENT_XML_URL = 'https://demo.themeisle.com/neve-charity/export.xml';
+export const CONTENT_XML_URL = 'https://api.themeisle.com/sites/neve-charity/wp-content/uploads/ti-demo-data/export.xml';
 
 const fontPair = (heading, body) => ({
     headingFont: { font: heading, fontSource: 'Google', previewSize: '25px' },
