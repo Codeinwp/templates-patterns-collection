@@ -92,6 +92,10 @@ class Zelle_Import_Test extends WP_UnitTestCase {
 		if ( file_exists( $this->template_path ) ) {
 			unlink( $this->template_path );
 		}
+		if ( file_exists( self::sibling_template() ) ) {
+			unlink( self::sibling_template() );
+			rmdir( dirname( self::sibling_template() ) );
+		}
 
 		$uploads = wp_upload_dir();
 		if ( file_exists( $uploads['basedir'] . '/zelle.json' ) ) {
@@ -470,7 +474,18 @@ class Zelle_Import_Test extends WP_UnitTestCase {
 			'temporary file' => array( get_temp_dir() . 'tiob-zelle-511.json' ),
 			'path traversal' => array( TIOB_PATH . 'migration/zelle/../../tests/fixtures/data.json' ),
 			'missing file'   => array( TIOB_PATH . 'migration/zelle/missing.json' ),
+			'not JSON'       => array( TIOB_PATH . 'migration/zelle/zelle.png' ),
+			'sibling folder' => array( self::sibling_template() ),
 		);
+	}
+
+	/**
+	 * A template in a folder whose name starts like the migration folder's.
+	 *
+	 * @return string
+	 */
+	private static function sibling_template(): string {
+		return TIOB_PATH . 'migration-x/a.json';
 	}
 
 	/**
@@ -485,6 +500,8 @@ class Zelle_Import_Test extends WP_UnitTestCase {
 	 */
 	public function test_rest_endpoint_refuses_templates_outside_the_migration_folder( string $template ): void {
 		file_put_contents( $this->template_path, '{}' );
+		wp_mkdir_p( dirname( self::sibling_template() ) );
+		file_put_contents( self::sibling_template(), '{}' );
 
 		$response = $this->migrate_through_rest( $template );
 
