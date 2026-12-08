@@ -6,6 +6,7 @@
 namespace TIOB\Importers\WP;
 
 use TIOB\Importers\Cleanup\Active_State;
+use TIOB\Importers\Helpers\Address_Pin;
 use TIOB\Importers\Helpers\Helper;
 use TIOB\Importers\Helpers\Safe_Unserializer;
 use TIOB\Importers\Helpers\Slug_Mapping;
@@ -817,15 +818,6 @@ class WP_Import extends WP_Importer {
 	 */
 	private function fetch_remote_file( $url, $post ) {
 		$this->logger->log( "Fetching attachment from url: {$url}...", 'progress' );
-		$url_parts = wp_parse_url( $url );
-		$host      = isset( $url_parts['host'] ) ? trim( $url_parts['host'], '[]' ) : '';
-		$address   = $this->get_public_address( $host );
-		if ( $address === false ) {
-			$error = new WP_Error( 'import_file_error', 'Remote server address is not public' );
-			$this->logger->log( $error->get_error_message() );
-
-			return $error;
-		}
 		// extract the file name and extension from the url
 		$file_name = basename( $url );
 		// get placeholder file in the upload dir with a unique, sanitized filename
@@ -833,26 +825,9 @@ class WP_Import extends WP_Importer {
 		if ( $upload['error'] ) {
 			return new WP_Error( 'upload_dir_error', $upload['error'] );
 		}
-		// Connect to the address checked above, not to a later DNS answer.
-		$port        = isset( $url_parts['port'] ) ? $url_parts['port'] : ( isset( $url_parts['scheme'] ) && strtolower( $url_parts['scheme'] ) === 'https' ? 443 : 80 );
-		$pin_address = function ( $handle ) use ( $host, $port, $address ) {
-			curl_setopt( $handle, CURLOPT_RESOLVE, array( $host . ':' . $port . ':' . $address ) );
-		};
-		if ( $address !== $host ) {
-			add_action( 'http_api_curl', $pin_address );
-		}
 		// fetch the remote url and write it to the placeholder file
-		$remote_response = wp_safe_remote_get(
-			$url,
-			array(
-				'timeout'     => 300,
-				'stream'      => true,
-				'filename'    => $upload['file'],
-				'redirection' => 0,
-			)
-		);
-		remove_action( 'http_api_curl', $pin_address );
-		$headers = wp_remote_retrieve_headers( $remote_response );
+		$remote_response = $this->download_to_file( $url, $upload['file'] );
+		$headers         = wp_remote_retrieve_headers( $remote_response );
 		// request failed
 		if ( ! $headers ) {
 			@unlink( $upload['file'] );
@@ -904,6 +879,63 @@ class WP_Import extends WP_Importer {
 		$this->logger->log( 'Fetched remote attachment.', 'success' );
 
 		return $upload;
+	}
+
+	/**
+	 * Download an attachment into a file, connecting only to the public address its host resolves to.
+	 *
+	 * @param string $url  The attachment URL.
+	 * @param string $file The file to write to.
+	 *
+	 * @return array<string, mixed>|WP_Error The response, or an error when the address is not public or cannot be pinned.
+	 */
+	private function download_to_file( $url, $file ) {
+		$pin = $this->get_address_pin( $url );
+		if ( is_wp_error( $pin ) ) {
+			$this->logger->log( $pin->get_error_message() );
+
+			return $pin;
+		}
+
+		$pin->add();
+		$response = wp_safe_remote_get(
+			$url,
+			array(
+				'timeout'     => 300,
+				'stream'      => true,
+				'filename'    => $file,
+				'redirection' => 0,
+			)
+		);
+		$pin->remove();
+
+		return $response;
+	}
+
+	/**
+	 * A pin to the public address an attachment URL's host resolves to.
+	 *
+	 * @param string $url The attachment URL.
+	 *
+	 * @return Address_Pin|WP_Error The pin, or an error when the address is not public or cannot be pinned.
+	 */
+	private function get_address_pin( $url ) {
+		$url_parts = wp_parse_url( $url );
+		$host      = isset( $url_parts['host'] ) ? trim( $url_parts['host'], '[]' ) : '';
+		$address   = $this->get_public_address( $host );
+		if ( $address === false ) {
+			return new WP_Error( 'import_file_error', 'Remote server address is not public' );
+		}
+
+		// A proxy resolves the host itself, so the checked address cannot be pinned.
+		$proxy = new \WP_HTTP_Proxy();
+		if ( $address !== $host && $proxy->is_enabled() && $proxy->send_through_proxy( $url ) ) {
+			return new WP_Error( 'import_file_error', 'Remote server address cannot be pinned through a proxy' );
+		}
+
+		$is_https = isset( $url_parts['scheme'] ) && strtolower( $url_parts['scheme'] ) === 'https';
+
+		return new Address_Pin( $host, isset( $url_parts['port'] ) ? $url_parts['port'] : ( $is_https ? 443 : 80 ), $address );
 	}
 
 	/**
