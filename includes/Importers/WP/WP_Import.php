@@ -817,6 +817,15 @@ class WP_Import extends WP_Importer {
 	 */
 	private function fetch_remote_file( $url, $post ) {
 		$this->logger->log( "Fetching attachment from url: {$url}...", 'progress' );
+		$url_parts = wp_parse_url( $url );
+		$host      = isset( $url_parts['host'] ) ? trim( $url_parts['host'], '[]' ) : '';
+		$address   = $this->get_public_address( $host );
+		if ( $address === false ) {
+			$error = new WP_Error( 'import_file_error', 'Remote server address is not public' );
+			$this->logger->log( $error->get_error_message() );
+
+			return $error;
+		}
 		// extract the file name and extension from the url
 		$file_name = basename( $url );
 		// get placeholder file in the upload dir with a unique, sanitized filename
@@ -824,16 +833,26 @@ class WP_Import extends WP_Importer {
 		if ( $upload['error'] ) {
 			return new WP_Error( 'upload_dir_error', $upload['error'] );
 		}
+		// Connect to the address checked above, not to a later DNS answer.
+		$port        = isset( $url_parts['port'] ) ? $url_parts['port'] : ( isset( $url_parts['scheme'] ) && strtolower( $url_parts['scheme'] ) === 'https' ? 443 : 80 );
+		$pin_address = function ( $handle ) use ( $host, $port, $address ) {
+			curl_setopt( $handle, CURLOPT_RESOLVE, array( $host . ':' . $port . ':' . $address ) );
+		};
+		if ( $address !== $host ) {
+			add_action( 'http_api_curl', $pin_address );
+		}
 		// fetch the remote url and write it to the placeholder file
 		$remote_response = wp_safe_remote_get(
 			$url,
 			array(
-				'timeout'  => 300,
-				'stream'   => true,
-				'filename' => $upload['file'],
+				'timeout'     => 300,
+				'stream'      => true,
+				'filename'    => $upload['file'],
+				'redirection' => 0,
 			)
 		);
-		$headers         = wp_remote_retrieve_headers( $remote_response );
+		remove_action( 'http_api_curl', $pin_address );
+		$headers = wp_remote_retrieve_headers( $remote_response );
 		// request failed
 		if ( ! $headers ) {
 			@unlink( $upload['file'] );
@@ -885,6 +904,33 @@ class WP_Import extends WP_Importer {
 		$this->logger->log( 'Fetched remote attachment.', 'success' );
 
 		return $upload;
+	}
+
+	/**
+	 * The address an attachment host is reached at, when every address it resolves to is public.
+	 *
+	 * @param string $host The host: a name or an IP address.
+	 *
+	 * @return string|false The address, or `false` when the host does not resolve or reaches a private or reserved address.
+	 */
+	private function get_public_address( $host ) {
+		if ( $host === '' ) {
+			return false;
+		}
+
+		$addresses = filter_var( $host, FILTER_VALIDATE_IP ) ? array( $host ) : gethostbynamel( $host );
+		if ( empty( $addresses ) ) {
+			return false;
+		}
+
+		foreach ( $addresses as $address ) {
+			// 100.64.0.0/10 is shared address space, used by some cloud metadata services.
+			if ( ! filter_var( $address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) || preg_match( '/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./', $address ) ) {
+				return false;
+			}
+		}
+
+		return $addresses[0];
 	}
 
 	/**
