@@ -60,12 +60,15 @@ class Address_Pin {
 	/**
 	 * Pin a cURL request.
 	 *
+	 * An empty proxy also stops libcurl from using one named by the environment, which would resolve the host itself.
+	 *
 	 * @param resource|\CurlHandle $handle The cURL handle.
 	 *
 	 * @return void
 	 */
 	public function pin_curl( $handle ) {
 		curl_setopt( $handle, CURLOPT_RESOLVE, array( $this->get_resolve_entry() ) );
+		curl_setopt( $handle, CURLOPT_PROXY, '' );
 	}
 
 	/**

@@ -279,4 +279,28 @@ XML;
 
 		$this->assertSame( array(), $this->requests );
 	}
+
+	/**
+	 * A pinned cURL request does not go through a proxy named by the environment.
+	 *
+	 * @return void
+	 */
+	public function test_pinned_curl_request_ignores_the_environment_proxy(): void {
+		$proxy = stream_socket_server( 'tcp://127.0.0.1:0' );
+		$this->assertNotFalse( $proxy );
+		$previous = getenv( 'http_proxy' );
+		putenv( 'http_proxy=http://' . stream_socket_get_name( $proxy, false ) );
+
+		// 192.0.2.1 is reserved for documentation, so the pinned connection times out without network; the listener never answers either.
+		$handle = curl_init( 'http://pin.example/image.jpg' );
+		curl_setopt( $handle, CURLOPT_RETURNTRANSFER, true );
+		curl_setopt( $handle, CURLOPT_TIMEOUT_MS, 1000 );
+		( new Address_Pin( 'pin.example', 80, '192.0.2.1' ) )->pin_curl( $handle );
+		curl_exec( $handle );
+		$proxied = @stream_socket_accept( $proxy, 0 );
+
+		putenv( $previous === false ? 'http_proxy' : 'http_proxy=' . $previous );
+		fclose( $proxy );
+		$this->assertFalse( $proxied );
+	}
 }
