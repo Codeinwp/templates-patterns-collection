@@ -7,6 +7,7 @@ namespace TIOB\Importers\WP;
 
 use TIOB\Importers\Cleanup\Active_State;
 use TIOB\Importers\Helpers\Helper;
+use TIOB\Importers\Helpers\Safe_Unserializer;
 use TIOB\Importers\Helpers\Slug_Mapping;
 use TIOB\Logger;
 use WP_Error;
@@ -355,7 +356,7 @@ class WP_Import extends WP_Importer {
 				continue;
 			}
 			// Export gets meta straight from the DB so could have a serialized string
-			$value = maybe_unserialize( $meta['value'] );
+			$value = Safe_Unserializer::unserialize( $meta['value'] );
 			add_term_meta( $term_id, $key, $value );
 			/**
 			 * Fires after term meta is imported.
@@ -580,7 +581,7 @@ class WP_Import extends WP_Importer {
 					if ( $key ) {
 						// export gets meta straight from the DB so could have a serialized string
 						if ( ! $value ) {
-							$value = maybe_unserialize( $meta['value'] );
+							$value = Safe_Unserializer::unserialize( $meta['value'] );
 						}
 						if ( $key === '_elementor_data' ) {
 							$this->logger->log( 'Filtering elementor meta...', 'progress' );
@@ -682,7 +683,7 @@ class WP_Import extends WP_Importer {
 			$_menu_item_menu_item_parent                           = 0;
 		}
 		// wp_update_nav_menu_item expects CSS classes as a space separated string
-		$_menu_item_classes = maybe_unserialize( $_menu_item_classes );
+		$_menu_item_classes = Safe_Unserializer::unserialize( $_menu_item_classes );
 		if ( is_array( $_menu_item_classes ) ) {
 			$_menu_item_classes = implode( ' ', $_menu_item_classes );
 		}

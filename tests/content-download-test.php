@@ -13,6 +13,11 @@ use TIOB\Rest_Server;
  */
 class Content_Download_Test extends WP_UnitTestCase {
 	/**
+	 * Content file URL on the starter sites API.
+	 */
+	const CONTENT_FILE_URL = 'https://api.themeisle.com/sites/test-demo/wp-content/uploads/ti-demo-data/export.xml';
+
+	/**
 	 * Administrator user ID.
 	 *
 	 * @var int
@@ -78,7 +83,7 @@ class Content_Download_Test extends WP_UnitTestCase {
 	 * @return false|array<string, mixed>|WP_Error
 	 */
 	public function fake_content_file_request( $preempt, $args, $url ) {
-		if ( strpos( $url, 'https://content.example.com/' ) !== 0 ) {
+		if ( strpos( $url, self::CONTENT_FILE_URL ) !== 0 ) {
 			return $preempt;
 		}
 		$this->requests[] = $args;
@@ -109,9 +114,12 @@ class Content_Download_Test extends WP_UnitTestCase {
 	/**
 	 * Run the remote content import.
 	 *
+	 * @param string $content_file The content file URL or path.
+	 * @param string $source       The content source.
+	 *
 	 * @return WP_REST_Response
 	 */
-	private function import_remote_content() {
+	private function import_remote_content( $content_file = self::CONTENT_FILE_URL, $source = 'remote' ) {
 		$request = new WP_REST_Request();
 		$request->set_header( 'content-type', 'application/json' );
 		$request->set_method( 'POST' );
@@ -119,9 +127,9 @@ class Content_Download_Test extends WP_UnitTestCase {
 		$request->set_body(
 			wp_json_encode(
 				array(
-					'contentFile' => 'https://content.example.com/demo.xml',
+					'contentFile' => $content_file,
 					'frontPage'   => $data['front_page'],
-					'source'      => 'remote',
+					'source'      => $source,
 					'demoSlug'    => 'test-demo',
 				)
 			)
@@ -209,6 +217,88 @@ class Content_Download_Test extends WP_UnitTestCase {
 		$this->assertSame(
 			array(
 				'data'    => 'ti__ob_remote_err_3',
+				'success' => false,
+			),
+			$response->get_data()
+		);
+		$this->assertEmpty(
+			get_posts(
+				array(
+					'post_type'   => 'page',
+					'post_status' => 'any',
+				)
+			)
+		);
+	}
+
+	/**
+	 * The download refuses redirects and addresses that are not public.
+	 */
+	public function test_download_refuses_redirects_and_unsafe_addresses(): void {
+		$this->responses = array( $this->http_response( file_get_contents( dirname( __FILE__ ) . '/fixtures/export.xml' ) ) );
+
+		$this->import_remote_content();
+
+		$this->assertCount( 1, $this->requests );
+		$this->assertSame( 0, $this->requests[0]['redirection'] );
+		$this->assertTrue( $this->requests[0]['reject_unsafe_urls'] );
+	}
+
+	/**
+	 * Content file URLs outside the starter sites API host.
+	 *
+	 * @return array<string, array{0: string}>
+	 */
+	public function foreign_content_file_urls(): array {
+		return array(
+			'loopback address'  => array( 'http://127.0.0.1:8199/demo.xml' ),
+			'host suffix'       => array( 'https://api.themeisle.com.example.org/demo.xml' ),
+			'host in the query' => array( 'https://example.org/demo.xml?u=https://api.themeisle.com/' ),
+			'host as user info' => array( 'https://api.themeisle.com@example.org/demo.xml' ),
+			'other port'        => array( 'https://api.themeisle.com:8443/demo.xml' ),
+			'other scheme'      => array( 'ftp://api.themeisle.com/demo.xml' ),
+			'local file'        => array( 'file:///etc/passwd' ),
+		);
+	}
+
+	/**
+	 * A content file outside the starter sites API host is neither requested nor imported.
+	 *
+	 * @dataProvider foreign_content_file_urls
+	 *
+	 * @param string $url The content file URL.
+	 */
+	public function test_content_file_outside_the_api_host_is_not_requested( string $url ): void {
+		$requested = array();
+		$recorder  = function ( $preempt, $args, $request_url ) use ( &$requested ) {
+			$requested[] = $request_url;
+
+			return new WP_Error( 'http_request_failed', 'Blocked in tests.' );
+		};
+		add_filter( 'pre_http_request', $recorder, 5, 3 );
+
+		$response = $this->import_remote_content( $url );
+
+		remove_filter( 'pre_http_request', $recorder, 5 );
+		$this->assertSame( array(), $requested );
+		$this->assertSame(
+			array(
+				'data'    => 'ti__ob_remote_err_4',
+				'success' => false,
+			),
+			$response->get_data()
+		);
+	}
+
+	/**
+	 * A file path from the request is not imported.
+	 */
+	public function test_local_content_file_is_not_imported(): void {
+		$response = $this->import_remote_content( dirname( __FILE__ ) . '/fixtures/export.xml', 'local' );
+
+		$this->assertSame(
+			array(
+				'data'    => 'ti__ob_remote_err_2',
 				'success' => false,
 			),
 			$response->get_data()

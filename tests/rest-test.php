@@ -127,22 +127,42 @@ class Onboarding_Rest_Test extends WP_UnitTestCase {
 	 * @covers \TIOB\Importers\Content_Importer::import_remote_xml
 	 */
 	public function test_content_import() {
+		$content_file = dirname( __FILE__ ) . '/fixtures/export.xml';
+		$serve_file   = function ( $preempt, $args, $url ) use ( $content_file ) {
+			if ( strpos( $url, 'https://api.themeisle.com/' ) !== 0 ) {
+				return $preempt;
+			}
+
+			return array(
+				'headers'  => array(),
+				'body'     => file_get_contents( $content_file ),
+				'response' => array(
+					'code'    => 200,
+					'message' => 'OK',
+				),
+				'cookies'  => array(),
+				'filename' => null,
+			);
+		};
+		add_filter( 'pre_http_request', $serve_file, 10, 3 );
+
 		$request = new WP_REST_Request();
 
 		$request->set_header( 'content-type', 'application/json' );
 		$request->set_method( 'POST' );
 		$request->set_body( json_encode( [
-			'contentFile' => dirname( __FILE__ ) . '/fixtures/export.xml',
+			'contentFile' => 'https://api.themeisle.com/sites/neve-charity/wp-content/uploads/ti-demo-data/export.xml',
 			'frontPage'   => [
 				'front_page' => $this->json[ 'front_page' ][ 'front_page' ],
 				'blog_page'  => $this->json[ 'front_page' ][ 'blog_page' ],
 			],
 			'shop_pages'  => null,
-			'source'      => 'local',
+			'source'      => 'remote',
 			'demoSlug'    => 'test-demo',
 		] ) );
 
 		$response = $this->rest_api->run_xml_importer( $request );
+		remove_filter( 'pre_http_request', $serve_file, 10 );
 		$this->assertInstanceOf( 'WP_REST_Response', $response );
 		$this->assertEquals( 200, $response->get_status() );
 		$this->assertTrue( $response->get_data()[ 'success' ] );
