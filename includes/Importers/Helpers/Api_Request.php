@@ -60,23 +60,29 @@ class Api_Request {
 	 * @return bool
 	 */
 	public static function is_api_url( $url ) {
-		if ( ! is_string( $url ) ) {
-			return false;
-		}
-
 		$api_src   = self::get_source();
-		$url_parts = wp_parse_url( $url );
+		$url_parts = is_string( $url ) ? wp_parse_url( $url ) : false;
 		$api_parts = wp_parse_url( strpos( $api_src, '://' ) === false ? 'https://' . $api_src : $api_src );
-		if ( ! is_array( $url_parts ) || ! is_array( $api_parts ) || empty( $url_parts['host'] ) || empty( $api_parts['host'] ) ) {
+		if ( empty( $url_parts['host'] ) || empty( $api_parts['host'] ) ) {
 			return false;
 		}
 
 		$scheme = isset( $url_parts['scheme'] ) ? strtolower( $url_parts['scheme'] ) : '';
-		$port   = isset( $url_parts['port'] ) ? $url_parts['port'] : null;
 
 		return in_array( $scheme, array( 'http', 'https' ), true )
 			&& strtolower( $url_parts['host'] ) === strtolower( $api_parts['host'] )
-			&& $port === ( isset( $api_parts['port'] ) ? $api_parts['port'] : null );
+			&& self::get_port( $url_parts ) === self::get_port( $api_parts );
+	}
+
+	/**
+	 * The port a parsed URL names.
+	 *
+	 * @param array<string, int|string> $url_parts The URL parts, as wp_parse_url() returns them.
+	 *
+	 * @return int|null
+	 */
+	private static function get_port( $url_parts ) {
+		return isset( $url_parts['port'] ) ? $url_parts['port'] : null;
 	}
 
 	/**
