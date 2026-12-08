@@ -7,8 +7,8 @@
 
 namespace TIOB\Importers;
 
-use TIOB\Admin;
 use TIOB\Importers\Cleanup\Active_State;
+use TIOB\Importers\Helpers\Api_Request;
 use TIOB\Importers\Helpers\Helper;
 use TIOB\Importers\Helpers\Importer_Alterator;
 use TIOB\Importers\Helpers\Slug_Mapping;
@@ -93,13 +93,8 @@ class Content_Importer {
 		require_once( ABSPATH . 'wp-admin/includes/image.php' );
 		require_once( ABSPATH . 'wp-admin/includes/media.php' );
 
-		$api_src = Admin::API;
-		if ( $this->is_api_src_replaced() ) {
-			$api_src          = defined( 'TPC_API_SRC' ) && ! empty( TPC_API_SRC ) ? TPC_API_SRC : Admin::API;
-			$content_file_url = str_replace( Admin::API, $api_src, $content_file_url );
-		}
-
-		if ( ! $this->is_api_url( $content_file_url, $api_src ) ) {
+		$content_file_url = Api_Request::localize_url( $content_file_url );
+		if ( ! Api_Request::is_api_url( $content_file_url ) ) {
 			$this->logger->log( 'The content file is not hosted on the starter sites API.' );
 
 			return new WP_REST_Response(
@@ -195,42 +190,6 @@ class Content_Importer {
 	}
 
 	/**
-	 * Whether the `TPC_REPLACE_API_SRC` constant points the import at another API source.
-	 *
-	 * @return bool
-	 */
-	private function is_api_src_replaced() {
-		return defined( 'TPC_REPLACE_API_SRC' ) && TPC_REPLACE_API_SRC === true;
-	}
-
-	/**
-	 * Whether a URL is served over HTTP(S) by the starter sites API host.
-	 *
-	 * @param mixed  $url     The content file URL from the request.
-	 * @param string $api_src The API source: a host, optionally with a scheme, port and path.
-	 *
-	 * @return bool
-	 */
-	private function is_api_url( $url, $api_src ) {
-		if ( ! is_string( $url ) ) {
-			return false;
-		}
-
-		$url_parts = wp_parse_url( $url );
-		$api_parts = wp_parse_url( strpos( $api_src, '://' ) === false ? 'https://' . $api_src : $api_src );
-		if ( ! is_array( $url_parts ) || ! is_array( $api_parts ) || empty( $url_parts['host'] ) || empty( $api_parts['host'] ) ) {
-			return false;
-		}
-
-		$scheme = isset( $url_parts['scheme'] ) ? strtolower( $url_parts['scheme'] ) : '';
-		$port   = isset( $url_parts['port'] ) ? $url_parts['port'] : null;
-
-		return in_array( $scheme, array( 'http', 'https' ), true )
-			&& strtolower( $url_parts['host'] ) === strtolower( $api_parts['host'] )
-			&& $port === ( isset( $api_parts['port'] ) ? $api_parts['port'] : null );
-	}
-
-	/**
 	 * Download the remote XML file, retrying once when the request fails or answers with a non-2xx status.
 	 *
 	 * The default request timeout (5 seconds) is too short for the larger demo files.
@@ -241,13 +200,11 @@ class Content_Importer {
 	 * @return string|WP_Error The file content, or the error of the last attempt.
 	 */
 	private function download_content_file( $url, $request_args ) {
-		$request_args['timeout']     = 60;
-		$request_args['redirection'] = 0;
+		$request_args['timeout'] = 60;
 
 		$response = null;
 		for ( $attempt = 1; $attempt <= 2; $attempt ++ ) {
-			// A replaced API source is a developer's local server, which the safe request refuses.
-			$response = $this->is_api_src_replaced() ? wp_remote_get( $url, $request_args ) : wp_safe_remote_get( $url, $request_args );
+			$response = Api_Request::get( $url, $request_args );
 			$code     = is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response );
 			if ( ! is_wp_error( $response ) && ( $code < 200 || $code > 299 ) ) {
 				$response = new WP_Error( 'ti__ob_content_file_http_error', "The remote file request returned HTTP {$code}." );

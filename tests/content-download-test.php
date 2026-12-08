@@ -312,4 +312,99 @@ class Content_Download_Test extends WP_UnitTestCase {
 			)
 		);
 	}
+
+	/**
+	 * Point the API at a developer's local server, the way `TPC_REPLACE_API_SRC` does.
+	 *
+	 * Constants cannot be undefined, so every caller runs in a process of its own.
+	 *
+	 * @return void
+	 */
+	private function replace_api_source(): void {
+		define( 'TPC_REPLACE_API_SRC', true );
+		define( 'TPC_API_SRC', '127.0.0.1:8199' );
+	}
+
+	/**
+	 * Record every outgoing request, answering it with a 404 so the import stops before parsing.
+	 *
+	 * @param array<int, array{url: string, args: array<string, mixed>}> $requested Recorded requests.
+	 *
+	 * @return Closure(false|array<string, mixed>|WP_Error, array<string, mixed>, string): array<string, mixed>
+	 */
+	private function record_requests( array &$requested ): Closure {
+		$recorder = function ( $preempt, array $args, string $url ) use ( &$requested ): array {
+			$requested[] = array(
+				'url'  => $url,
+				'args' => $args,
+			);
+
+			return $this->http_response( '', 404 );
+		};
+		add_filter( 'pre_http_request', $recorder, 5, 3 );
+
+		return $recorder;
+	}
+
+	/**
+	 * A replaced API source requests the content file from that source, which a local server can answer.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 *
+	 * @return void
+	 */
+	public function test_replaced_api_source_requests_the_content_file(): void {
+		$this->replace_api_source();
+		$requested = array();
+		$recorder  = $this->record_requests( $requested );
+
+		$this->import_remote_content();
+
+		remove_filter( 'pre_http_request', $recorder, 5 );
+		$this->assertNotEmpty( $requested );
+		$this->assertStringStartsWith( 'https://127.0.0.1:8199/sites/test-demo/wp-content/uploads/ti-demo-data/export.xml', $requested[0]['url'] );
+		$this->assertNotTrue( $requested[0]['args']['reject_unsafe_urls'] );
+	}
+
+	/**
+	 * Content file URLs off a replaced API source of `127.0.0.1:8199`.
+	 *
+	 * @return array<string, array{0: string}>
+	 */
+	public function foreign_replaced_source_urls(): array {
+		return array(
+			'other port' => array( 'http://127.0.0.1:8200/demo.xml' ),
+			'other host' => array( 'https://example.org/demo.xml' ),
+		);
+	}
+
+	/**
+	 * A replaced API source still refuses content files hosted elsewhere.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 * @dataProvider foreign_replaced_source_urls
+	 *
+	 * @param string $url The content file URL.
+	 *
+	 * @return void
+	 */
+	public function test_replaced_api_source_refuses_other_hosts( string $url ): void {
+		$this->replace_api_source();
+		$requested = array();
+		$recorder  = $this->record_requests( $requested );
+
+		$response = $this->import_remote_content( $url );
+
+		remove_filter( 'pre_http_request', $recorder, 5 );
+		$this->assertSame( array(), $requested );
+		$this->assertSame(
+			array(
+				'data'    => 'ti__ob_remote_err_4',
+				'success' => false,
+			),
+			$response->get_data()
+		);
+	}
 }
