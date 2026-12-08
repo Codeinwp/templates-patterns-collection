@@ -418,31 +418,82 @@ class Zelle_Import_Test extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The REST layer turns the importer's failure into a handled response.
+	 * Run the migration through the REST endpoint.
 	 *
-	 * @covers \TIOB\Rest_Server::run_front_page_migration
+	 * @param string $template The template path the request sends.
+	 *
+	 * @return WP_REST_Response
 	 */
-	public function test_rest_endpoint_reports_failure_without_fatal() {
-		$this->write_template( array( 'title' => 'Zelle Frontpage' ) );
-
+	private function migrate_through_rest( string $template ): WP_REST_Response {
 		$request = new WP_REST_Request();
 		$request->set_header( 'content-type', 'application/json' );
 		$request->set_method( 'POST' );
 		$request->set_body(
 			wp_json_encode(
 				array(
-					'template'      => $this->template_path,
+					'template'      => $template,
 					'template_name' => 'Zelle Frontpage',
 				)
 			)
 		);
 
 		$rest_api = new Rest_Server();
-		$response = $rest_api->run_front_page_migration( $request );
+
+		return $rest_api->run_front_page_migration( $request );
+	}
+
+	/**
+	 * The REST layer turns the importer's failure into a handled response.
+	 *
+	 * @covers \TIOB\Rest_Server::run_front_page_migration
+	 */
+	public function test_rest_endpoint_reports_failure_without_fatal() {
+		unlink( $this->template_path );
+		$this->template_path = TIOB_PATH . 'migration/zelle/tiob-zelle-rest-test.json';
+		$this->write_template( array( 'title' => 'Zelle Frontpage' ) );
+
+		$response = $this->migrate_through_rest( $this->template_path );
 
 		$this->assertInstanceOf( 'WP_REST_Response', $response );
 		$this->assertEquals( 200, $response->get_status() );
 		$this->assertFalse( $response->get_data()['success'] );
 		$this->assertEquals( 'ti__ob_zelle_err_3', $response->get_data()['data'] );
+	}
+
+	/**
+	 * Template paths outside the plugin's migration folder.
+	 *
+	 * @return array<string, array{0: string}>
+	 */
+	public function foreign_template_paths(): array {
+		return array(
+			'temporary file' => array( get_temp_dir() . 'tiob-zelle-511.json' ),
+			'path traversal' => array( TIOB_PATH . 'migration/zelle/../../tests/fixtures/data.json' ),
+			'missing file'   => array( TIOB_PATH . 'migration/zelle/missing.json' ),
+		);
+	}
+
+	/**
+	 * The REST endpoint reads no template outside the plugin's migration folder.
+	 *
+	 * @dataProvider foreign_template_paths
+	 * @covers \TIOB\Rest_Server::run_front_page_migration
+	 *
+	 * @param string $template The template path the request sends.
+	 *
+	 * @return void
+	 */
+	public function test_rest_endpoint_refuses_templates_outside_the_migration_folder( string $template ): void {
+		file_put_contents( $this->template_path, '{}' );
+
+		$response = $this->migrate_through_rest( $template );
+
+		$this->assertSame(
+			array(
+				'data'    => 'ti__ob_rest_err_5',
+				'success' => false,
+			),
+			$response->get_data()
+		);
 	}
 }
