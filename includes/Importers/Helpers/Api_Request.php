@@ -71,18 +71,40 @@ class Api_Request {
 
 		return in_array( $scheme, array( 'http', 'https' ), true )
 			&& strtolower( $url_parts['host'] ) === strtolower( $api_parts['host'] )
-			&& self::get_port( $url_parts ) === self::get_port( $api_parts );
+			&& self::is_same_port( $url_parts, $api_parts );
 	}
 
 	/**
-	 * The port a parsed URL names.
+	 * Whether two parsed URLs name the same port, an omitted port being its scheme's default.
+	 *
+	 * Two URLs that both omit it match, as the API source may name no scheme.
+	 *
+	 * @param array<string, int|string> $url_parts The URL parts, as wp_parse_url() returns them.
+	 * @param array<string, int|string> $api_parts The API source parts, as wp_parse_url() returns them.
+	 *
+	 * @return bool
+	 */
+	private static function is_same_port( $url_parts, $api_parts ) {
+		if ( ! isset( $url_parts['port'] ) && ! isset( $api_parts['port'] ) ) {
+			return true;
+		}
+
+		return self::get_port( $url_parts ) === self::get_port( $api_parts );
+	}
+
+	/**
+	 * The port a parsed URL connects to.
 	 *
 	 * @param array<string, int|string> $url_parts The URL parts, as wp_parse_url() returns them.
 	 *
-	 * @return int|null
+	 * @return int
 	 */
 	private static function get_port( $url_parts ) {
-		return isset( $url_parts['port'] ) ? $url_parts['port'] : null;
+		if ( isset( $url_parts['port'] ) ) {
+			return (int) $url_parts['port'];
+		}
+
+		return isset( $url_parts['scheme'] ) && strtolower( $url_parts['scheme'] ) === 'https' ? 443 : 80;
 	}
 
 	/**

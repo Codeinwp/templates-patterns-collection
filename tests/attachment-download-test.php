@@ -9,12 +9,14 @@ use TIOB\Importers\Content_Importer;
 use TIOB\Importers\Helpers\Address_Pin;
 
 require_once __DIR__ . '/fixtures/registered-address-pin.php';
+require_once __DIR__ . '/fixtures/redirecting-server.php';
 
 /**
  * Class Attachment_Download_Test
  */
 class Attachment_Download_Test extends WP_UnitTestCase {
 	use Registered_Address_Pin;
+	use Redirecting_Server;
 
 	/**
 	 * Administrator user ID.
@@ -31,11 +33,18 @@ class Attachment_Download_Test extends WP_UnitTestCase {
 	private $wxr_path = '';
 
 	/**
-	 * Every outgoing request, as URL, arguments and the address pin registered while it was sent.
+	 * Every request that reached a transport, with the address pin registered for it.
 	 *
-	 * @var list<array{url: string, args: array<string, mixed>, pin: Address_Pin|null}>
+	 * @var list<array{url: string, follow_redirects: bool, pin: Address_Pin|null}>
 	 */
 	private $requests = array();
+
+	/**
+	 * The request recorder.
+	 *
+	 * @var Closure|null
+	 */
+	private $recorder = null;
 
 	/**
 	 * @param WP_UnitTest_Factory $factory The factory.
@@ -54,37 +63,19 @@ class Attachment_Download_Test extends WP_UnitTestCase {
 			require_once ABSPATH . 'wp-admin/includes/class-wp-importer.php';
 		}
 		$this->requests = array();
-		add_filter( 'pre_http_request', array( $this, 'record_request' ), 10, 3 );
+		$this->recorder = $this->record_transport_requests( $this->requests, '127.0.0.1' );
 	}
 
 	/**
 	 * tearDown
 	 */
 	public function tearDown(): void {
-		remove_filter( 'pre_http_request', array( $this, 'record_request' ), 10 );
+		remove_action( 'requests-requests.before_request', $this->recorder, 10 );
+		$this->stop_server();
 		if ( $this->wxr_path !== '' && file_exists( $this->wxr_path ) ) {
 			unlink( $this->wxr_path );
 		}
 		parent::tearDown();
-	}
-
-	/**
-	 * Record a request and fail it.
-	 *
-	 * @param false|array<string, mixed>|WP_Error $preempt The preempted response.
-	 * @param array<string, mixed>                $args    The request arguments.
-	 * @param string                              $url     The request URL.
-	 *
-	 * @return WP_Error
-	 */
-	public function record_request( $preempt, array $args, string $url ): WP_Error {
-		$this->requests[] = array(
-			'url'  => $url,
-			'args' => $args,
-			'pin'  => $this->registered_pin(),
-		);
-
-		return new WP_Error( 'http_request_failed', 'Blocked in tests.' );
 	}
 
 	/**
@@ -193,16 +184,80 @@ XML;
 	}
 
 	/**
-	 * An attachment on a public address is requested without following redirects.
+	 * An attachment on a public address is requested.
 	 *
 	 * @return void
 	 */
-	public function test_attachment_on_a_public_address_does_not_follow_redirects(): void {
+	public function test_attachment_on_a_public_address_is_requested(): void {
 		$this->import_attachment( 'http://93.184.215.14/image.jpg' );
 
 		$this->assertCount( 1, $this->requests );
 		$this->assertSame( 'http://93.184.215.14/image.jpg', $this->requests[0]['url'] );
-		$this->assertSame( 0, $this->requests[0]['args']['redirection'] );
+		$this->assertTrue( $this->requests[0]['follow_redirects'] );
+	}
+
+	/**
+	 * An attachment that the site's own host redirects within itself is imported.
+	 *
+	 * @return void
+	 */
+	public function test_attachment_redirected_on_the_own_host_is_imported(): void {
+		$base = $this->start_server();
+
+		$this->import_attachment( $base . '/to-own.jpg' );
+
+		$this->assertCount( 2, $this->requests );
+		$this->assertSame( $base . '/image.jpg', $this->requests[1]['url'] );
+		$this->assertCount( 1, get_posts( array( 'post_type' => 'attachment', 'post_status' => 'any' ) ) );
+	}
+
+	/**
+	 * Redirects of an attachment to hosts that are not public addresses.
+	 *
+	 * @return array<string, array{0: string}>
+	 */
+	public function non_public_redirects(): array {
+		return array(
+			'link-local metadata address' => array( '/to-metadata.jpg' ),
+			'shared address space'        => array( '/to-shared.jpg' ),
+		);
+	}
+
+	/**
+	 * An attachment redirected to a host that is not a public address is not requested there, even where WordPress allows the host.
+	 *
+	 * @dataProvider non_public_redirects
+	 *
+	 * @param string $path The path the server redirects.
+	 *
+	 * @return void
+	 */
+	public function test_attachment_redirect_to_a_non_public_address_is_not_followed( string $path ): void {
+		$url = $this->start_server() . $path;
+		// Older WordPress releases allow these ranges, as a site may through this filter.
+		add_filter( 'http_request_host_is_external', '__return_true' );
+
+		$this->import_attachment( $url );
+
+		remove_filter( 'http_request_host_is_external', '__return_true' );
+		$this->assertCount( 1, $this->requests );
+		$this->assertCount( 0, get_posts( array( 'post_type' => 'attachment', 'post_status' => 'any' ) ) );
+	}
+
+	/**
+	 * An attachment redirected to a host name is pinned to the address checked for that host.
+	 *
+	 * @return void
+	 */
+	public function test_attachment_redirect_is_pinned_to_the_checked_address(): void {
+		$this->require_dns();
+
+		$this->import_attachment( $this->start_server() . '/to-dns.jpg' );
+
+		$this->assertCount( 2, $this->requests );
+		$this->assertSame( 'http://dns.google/image.jpg', $this->requests[1]['url'] );
+		$this->assertInstanceOf( Address_Pin::class, $this->requests[1]['pin'] );
+		$this->assertContains( $this->requests[1]['pin']->get_resolve_entry(), array( 'dns.google:80:8.8.8.8', 'dns.google:80:8.8.4.4' ) );
 	}
 
 	/**
