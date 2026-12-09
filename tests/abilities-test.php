@@ -91,4 +91,96 @@ class Abilities_Test extends WP_UnitTestCase {
 
 		remove_role( 'tiob_installer' );
 	}
+
+	/**
+	 * Run the import ability for a catalogue holding one site, recording every outgoing request.
+	 *
+	 * @param array<string, string> $site The catalogue entry.
+	 *
+	 * @return array{result: mixed, requests: list<array{url: string, args: array<string, mixed>}>}
+	 */
+	private function import_catalogue_site( array $site ): array {
+		$previous = get_theme_support( 'themeisle-demo-import' );
+		add_theme_support( 'themeisle-demo-import', array( 'remote' => array( 'gutenberg' => array( 'tpc-test-site' => $site ) ) ) );
+
+		$requests = array();
+		$recorder = function ( $preempt, array $args, string $url ) use ( &$requests ): WP_Error {
+			$requests[] = array(
+				'url'  => $url,
+				'args' => $args,
+			);
+
+			return new WP_Error( 'http_request_failed', 'Blocked in tests.' );
+		};
+		add_filter( 'pre_http_request', $recorder, 5, 3 );
+
+		$result = $this->abilities->import_site( array( 'slug' => 'tpc-test-site' ) );
+
+		remove_filter( 'pre_http_request', $recorder, 5 );
+		remove_theme_support( 'themeisle-demo-import' );
+		if ( is_array( $previous ) ) {
+			add_theme_support( 'themeisle-demo-import', ...$previous );
+		}
+
+		return array(
+			'result'   => $result,
+			'requests' => $requests,
+		);
+	}
+
+	/**
+	 * Catalogue sources off the starter sites API host.
+	 *
+	 * @return array<string, array{0: string}>
+	 */
+	public function foreign_site_sources(): array {
+		return array(
+			'metadata address' => array( 'http://169.254.169.254/latest/' ),
+			'loopback address' => array( 'http://127.0.0.1/' ),
+			'other host'       => array( 'https://example.org/' ),
+		);
+	}
+
+	/**
+	 * A catalogue site whose source is off the API host is not requested.
+	 *
+	 * @dataProvider foreign_site_sources
+	 * @covers \TIOB\Abilities\Starter_Sites::import_site
+	 *
+	 * @param string $source The site source URL.
+	 *
+	 * @return void
+	 */
+	public function test_site_source_outside_the_api_host_is_not_requested( string $source ): void {
+		$import = $this->import_catalogue_site(
+			array(
+				'title'      => 'Test site',
+				'remote_url' => $source,
+			)
+		);
+
+		$this->assertSame( array(), $import['requests'] );
+		$this->assertWPError( $import['result'] );
+	}
+
+	/**
+	 * The site data is requested from the API host without following redirects or reaching private addresses.
+	 *
+	 * @covers \TIOB\Abilities\Starter_Sites::import_site
+	 *
+	 * @return void
+	 */
+	public function test_site_data_request_refuses_redirects_and_unsafe_addresses(): void {
+		$import = $this->import_catalogue_site(
+			array(
+				'title'      => 'Test site',
+				'remote_url' => 'https://api.themeisle.com/sites/tpc-test-site/',
+			)
+		);
+
+		$this->assertCount( 1, $import['requests'] );
+		$this->assertStringStartsWith( 'https://api.themeisle.com/sites/tpc-test-site/wp-json/ti-demo-data/data', $import['requests'][0]['url'] );
+		$this->assertSame( 0, $import['requests'][0]['args']['redirection'] );
+		$this->assertTrue( $import['requests'][0]['args']['reject_unsafe_urls'] );
+	}
 }

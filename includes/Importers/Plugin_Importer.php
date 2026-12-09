@@ -9,6 +9,7 @@ namespace TIOB\Importers;
 
 use Plugin_Upgrader;
 use TIOB\Importers\Cleanup\Active_State;
+use TIOB\Importers\Helpers\Api_Request;
 use TIOB\Importers\Helpers\Quiet_Skin;
 use TIOB\Importers\Helpers\Quiet_Skin_Legacy;
 use TIOB\Logger;
@@ -116,10 +117,9 @@ class Plugin_Importer {
 	/**
 	 * Install and activate plugins.
 	 *
-	 * @param array $plugins_array plugins formated slug => true.
+	 * @param array<string, bool|string> $plugins_array Plugins as slug => true, or slug => package URL on the starter sites API.
 	 *
-	 *
-	 * @return WP_REST_Response
+	 * @return WP_REST_Response|void A response when an install fails.
 	 */
 	public function run_plugins_install( $plugins_array ) {
 		$plugin_cleanup = array();
@@ -128,6 +128,19 @@ class Plugin_Importer {
 			$download_path = '';
 			if ( $path !== true && is_string( $path ) && ! empty( $path ) ) {
 				$download_path = $path;
+			}
+
+			// Packages other than wordpress.org ones come only from the starter sites API.
+			if ( $download_path !== '' && ! $this->plugin_dir_exists( $plugin_slug ) && ! Api_Request::is_api_url( Api_Request::localize_url( $download_path ) ) ) {
+				$this->logger->log( "The {$plugin_slug} package is not hosted on the starter sites API." );
+
+				return new WP_REST_Response(
+					array(
+						'success' => false,
+						'log'     => $this->log,
+						'data'    => 'untrusted_plugin_package',
+					)
+				);
 			}
 
 			$install = $this->install_single_plugin( $plugin_slug, $download_path );

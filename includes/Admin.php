@@ -8,6 +8,7 @@
 namespace TIOB;
 
 use TIOB\Importers\Cleanup\Active_State;
+use TIOB\Importers\Helpers\Api_Request;
 
 /**
  * Class Admin
@@ -1228,13 +1229,11 @@ class Admin {
 		foreach ( $sites as $builder => $sites_for_builder ) {
 			foreach ( $sites_for_builder as $slug => $data ) {
 				$sites[ $builder ][ $slug ]['slug'] = $slug;
-				if ( defined( 'TPC_REPLACE_API_SRC' ) && TPC_REPLACE_API_SRC === true ) {
-					$api_src = defined( 'TPC_API_SRC' ) && ! empty( TPC_API_SRC ) ? TPC_API_SRC : self::API;
-
+				if ( Api_Request::is_source_replaced() ) {
 					if ( isset( $sites[ $builder ][ $slug ]['remote_url'] ) ) {
-						$sites[ $builder ][ $slug ]['remote_url'] = str_replace( self::API, $api_src, $sites[ $builder ][ $slug ]['remote_url'] );
+						$sites[ $builder ][ $slug ]['remote_url'] = Api_Request::localize_url( $sites[ $builder ][ $slug ]['remote_url'] );
 					}
-					$sites[ $builder ][ $slug ]['screenshot'] = str_replace( self::API, $api_src, $sites[ $builder ][ $slug ]['screenshot'] );
+					$sites[ $builder ][ $slug ]['screenshot'] = Api_Request::localize_url( $sites[ $builder ][ $slug ]['screenshot'] );
 				}
 				if ( ! isset( $data['upsell'] ) || $data['upsell'] !== true ) {
 					continue;

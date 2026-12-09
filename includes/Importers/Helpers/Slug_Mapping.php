@@ -255,7 +255,7 @@ class Slug_Mapping {
 		}
 
 		if ( is_serialized( $value ) ) {
-			$unserialized = maybe_unserialize( $value );
+			$unserialized = Safe_Unserializer::unserialize( $value );
 			$rewritten    = self::rewrite_value( $unserialized );
 
 			return maybe_serialize( $rewritten );

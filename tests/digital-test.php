@@ -156,6 +156,26 @@ class Digital_Rest_Test extends WP_UnitTestCase {
 	 * @covers \TIOB\Importers\Content_Importer::import_remote_xml
 	 */
 	public function test_content_import() {
+		$content_file = dirname( __FILE__ ) . '/fixtures/digital_store/export.xml';
+		$serve_file   = function ( $preempt, $args, $url ) use ( $content_file ) {
+			if ( strpos( $url, 'https://api.themeisle.com/' ) !== 0 ) {
+				return $preempt;
+			}
+			$exists = is_readable( $content_file );
+
+			return array(
+				'headers'  => array(),
+				'body'     => $exists ? file_get_contents( $content_file ) : '',
+				'response' => array(
+					'code'    => $exists ? 200 : 404,
+					'message' => $exists ? 'OK' : 'Not Found',
+				),
+				'cookies'  => array(),
+				'filename' => null,
+			);
+		};
+		add_filter( 'pre_http_request', $serve_file, 10, 3 );
+
 		$request = new WP_REST_Request();
 
 		$request->set_header( 'content-type', 'application/json' );
@@ -163,14 +183,15 @@ class Digital_Rest_Test extends WP_UnitTestCase {
 		$content_import = array(
 			'demoSlug'    => 'neve-digital-store-gutenberg',
 			'editor'      => 'gutenberg',
-			'source'      => 'local',
-			'contentFile' => dirname( __FILE__ ) . '/fixtures/digital_store/export.xml',
+			'source'      => 'remote',
+			'contentFile' => 'https://api.themeisle.com/sites/digital-store-gb/wp-content/uploads/ti-demo-data/export.xml',
 			'frontPage'   => $this->json['front_page'],
 			'shopPages'   => $this->json['shop_pages'],
 		);
 		$request->set_body( json_encode( $content_import ) );
 
 		$response = $this->rest_api->run_xml_importer( $request );
+		remove_filter( 'pre_http_request', $serve_file, 10 );
 		$this->assertInstanceOf( 'WP_REST_Response', $response );
 		$this->assertEquals( 200, $response->get_status() );
 		$this->assertTrue( $response->get_data()['success'] );

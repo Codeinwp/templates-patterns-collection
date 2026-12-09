@@ -309,9 +309,12 @@ class Rest_Server {
 	 * @return WP_REST_Response
 	 */
 	public function run_front_page_migration( WP_REST_Request $request ) {
-		$params = $request->get_json_params();
+		$params   = $request->get_json_params();
+		$template = isset( $params['template'] ) && is_string( $params['template'] ) ? realpath( $params['template'] ) : false;
+		$folder   = realpath( TIOB_PATH . 'migration' );
 
-		if ( ! isset( $params['template'] ) || ! isset( $params['template_name'] ) ) {
+		// Only the migration templates bundled with the plugin can be read.
+		if ( ! isset( $params['template_name'] ) || $template === false || $folder === false || strpos( $template, $folder . DIRECTORY_SEPARATOR ) !== 0 || substr( $template, -5 ) !== '.json' ) {
 			return new WP_REST_Response(
 				array(
 					'data'    => 'ti__ob_rest_err_5',
@@ -322,7 +325,7 @@ class Rest_Server {
 
 		$migrator  = new Zelle_Importer();
 		$old_theme = get_theme_mod( 'ti_prev_theme', 'ti_onboarding_undefined' );
-		$import    = $migrator->import_zelle_frontpage( $params['template'], $old_theme );
+		$import    = $migrator->import_zelle_frontpage( $template, $old_theme );
 
 		if ( is_wp_error( $import ) ) {
 			return new WP_REST_Response(
