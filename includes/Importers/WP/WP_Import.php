@@ -890,7 +890,7 @@ class WP_Import extends WP_Importer {
 	 * @return array<string, mixed>|WP_Error The response, or an error when the address is not public or cannot be pinned.
 	 */
 	private function download_to_file( $url, $file ) {
-		$pin = $this->get_address_pin( $url );
+		$pin = Address_Pin::for_url( $url );
 		if ( is_wp_error( $pin ) ) {
 			$this->logger->log( $pin->get_error_message() );
 
@@ -910,59 +910,6 @@ class WP_Import extends WP_Importer {
 		$pin->remove();
 
 		return $response;
-	}
-
-	/**
-	 * A pin to the public address an attachment URL's host resolves to.
-	 *
-	 * @param string $url The attachment URL.
-	 *
-	 * @return Address_Pin|WP_Error The pin, or an error when the address is not public or cannot be pinned.
-	 */
-	private function get_address_pin( $url ) {
-		$url_parts = wp_parse_url( $url );
-		$host      = isset( $url_parts['host'] ) ? trim( $url_parts['host'], '[]' ) : '';
-		$address   = $this->get_public_address( $host );
-		if ( $address === false ) {
-			return new WP_Error( 'import_file_error', 'Remote server address is not public' );
-		}
-
-		// A proxy resolves the host itself, so the checked address cannot be pinned.
-		$proxy = new \WP_HTTP_Proxy();
-		if ( $address !== $host && $proxy->is_enabled() && $proxy->send_through_proxy( $url ) ) {
-			return new WP_Error( 'import_file_error', 'Remote server address cannot be pinned through a proxy' );
-		}
-
-		$is_https = isset( $url_parts['scheme'] ) && strtolower( $url_parts['scheme'] ) === 'https';
-
-		return new Address_Pin( $host, isset( $url_parts['port'] ) ? $url_parts['port'] : ( $is_https ? 443 : 80 ), $address );
-	}
-
-	/**
-	 * The address an attachment host is reached at, when every address it resolves to is public.
-	 *
-	 * @param string $host The host: a name or an IP address.
-	 *
-	 * @return string|false The address, or `false` when the host does not resolve or reaches a private or reserved address.
-	 */
-	private function get_public_address( $host ) {
-		if ( $host === '' ) {
-			return false;
-		}
-
-		$addresses = filter_var( $host, FILTER_VALIDATE_IP ) ? array( $host ) : gethostbynamel( $host );
-		if ( empty( $addresses ) ) {
-			return false;
-		}
-
-		foreach ( $addresses as $address ) {
-			// 100.64.0.0/10 is shared address space, used by some cloud metadata services.
-			if ( ! filter_var( $address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) || preg_match( '/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./', $address ) ) {
-				return false;
-			}
-		}
-
-		return $addresses[0];
 	}
 
 	/**

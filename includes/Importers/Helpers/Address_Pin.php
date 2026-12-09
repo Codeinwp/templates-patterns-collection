@@ -7,6 +7,8 @@
 
 namespace TIOB\Importers\Helpers;
 
+use WP_Error;
+
 /**
  * Class Address_Pin
  *
@@ -29,7 +31,7 @@ class Address_Pin {
 	private $port;
 
 	/**
-	 * The checked IPv4 address, or the host itself when it is an IP address.
+	 * The checked IPv4 address, or the host itself when it needs no pin.
 	 *
 	 * @var string
 	 */
@@ -46,6 +48,74 @@ class Address_Pin {
 		$this->host    = $host;
 		$this->port    = (int) $port;
 		$this->address = $address;
+	}
+
+	/**
+	 * A pin to the address a URL's host resolves to.
+	 *
+	 * The site's own host needs no pin and may be private, as for wp_safe_remote_get().
+	 *
+	 * @param string $url The URL.
+	 *
+	 * @return Address_Pin|WP_Error The pin, or an error when the host reaches a non-public address or a proxy would resolve it.
+	 */
+	public static function for_url( $url ) {
+		$url_parts = wp_parse_url( $url );
+		$host      = isset( $url_parts['host'] ) ? trim( $url_parts['host'], '[]' ) : '';
+		$address   = self::is_own_host( $host ) ? $host : self::get_public_address( $host );
+		if ( $address === false ) {
+			return new WP_Error( 'import_file_error', 'Remote server address is not public' );
+		}
+
+		// A proxy resolves the host itself, so the checked address cannot be pinned.
+		$proxy = new \WP_HTTP_Proxy();
+		if ( $address !== $host && $proxy->is_enabled() && $proxy->send_through_proxy( $url ) ) {
+			return new WP_Error( 'import_file_error', 'Remote server address cannot be pinned through a proxy' );
+		}
+
+		$is_https = isset( $url_parts['scheme'] ) && strtolower( $url_parts['scheme'] ) === 'https';
+
+		return new self( $host, isset( $url_parts['port'] ) ? $url_parts['port'] : ( $is_https ? 443 : 80 ), $address );
+	}
+
+	/**
+	 * Whether a host is the site's own.
+	 *
+	 * @param string $host The host.
+	 *
+	 * @return bool
+	 */
+	private static function is_own_host( $host ) {
+		$home_host = wp_parse_url( get_option( 'home' ), PHP_URL_HOST );
+
+		return $host !== '' && is_string( $home_host ) && strtolower( $home_host ) === strtolower( $host );
+	}
+
+	/**
+	 * The address a host is reached at, when every address it resolves to is public.
+	 *
+	 * @param string $host The host: a name or an IP address.
+	 *
+	 * @return string|false The address, or `false` when the host does not resolve or reaches a private or reserved address.
+	 */
+	private static function get_public_address( $host ) {
+		if ( $host === '' ) {
+			return false;
+		}
+
+		$addresses = filter_var( $host, FILTER_VALIDATE_IP ) ? array( $host ) : gethostbynamel( $host );
+		if ( empty( $addresses ) ) {
+			return false;
+		}
+
+		foreach ( $addresses as $address ) {
+			// 100.64.0.0/10 is shared address space, used by some cloud metadata services.
+			if ( ! filter_var( $address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) || preg_match( '/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./', $address ) ) {
+				return false;
+			}
+		}
+
+		return $addresses[0];
 	}
 
 	/**
@@ -86,7 +156,7 @@ class Address_Pin {
 	}
 
 	/**
-	 * Pin the requests sent until remove() is called. A host that is an IP address needs no pin.
+	 * Pin the requests sent until remove() is called, unless the host needs no pin.
 	 *
 	 * @return void
 	 */

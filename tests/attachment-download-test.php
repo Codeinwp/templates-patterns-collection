@@ -8,10 +8,14 @@
 use TIOB\Importers\Content_Importer;
 use TIOB\Importers\Helpers\Address_Pin;
 
+require_once __DIR__ . '/fixtures/registered-address-pin.php';
+
 /**
  * Class Attachment_Download_Test
  */
 class Attachment_Download_Test extends WP_UnitTestCase {
+	use Registered_Address_Pin;
+
 	/**
 	 * Administrator user ID.
 	 *
@@ -81,39 +85,6 @@ class Attachment_Download_Test extends WP_UnitTestCase {
 		);
 
 		return new WP_Error( 'http_request_failed', 'Blocked in tests.' );
-	}
-
-	/**
-	 * The address pin registered on both transports, if any.
-	 *
-	 * @return Address_Pin|null
-	 */
-	private function registered_pin() {
-		global $wp_filter;
-		if ( ! isset( $wp_filter['http_api_curl'] ) ) {
-			return null;
-		}
-		foreach ( $wp_filter['http_api_curl']->callbacks as $callbacks ) {
-			foreach ( $callbacks as $callback ) {
-				$function = $callback['function'];
-				if ( is_array( $function ) && $function[0] instanceof Address_Pin && has_action( 'requests-fsockopen.remote_socket', array( $function[0], 'pin_socket' ) ) !== false ) {
-					return $function[0];
-				}
-			}
-		}
-
-		return null;
-	}
-
-	/**
-	 * Skip the test where the fixed-address host does not resolve.
-	 *
-	 * @return void
-	 */
-	private function require_dns(): void {
-		if ( empty( gethostbynamel( 'dns.google' ) ) ) {
-			$this->markTestSkipped( 'dns.google does not resolve here.' );
-		}
 	}
 
 	/**
