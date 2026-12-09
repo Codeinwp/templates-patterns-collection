@@ -9,6 +9,7 @@ use TIOB\Importers\Zelle_Importer;
 use TIOB\Rest_Server;
 
 require_once dirname( __FILE__ ) . '/../includes/Importers/Zelle_Importer.php';
+require_once __DIR__ . '/fixtures/registered-address-pin.php';
 
 /**
  * Stands in for Elementor's local template source.
@@ -40,8 +41,25 @@ class Zelle_Fake_Elementor_Source {
 	 */
 	public $imported;
 
+	/**
+	 * Image URLs to download the way Elementor's image import does.
+	 *
+	 * @var list<string>
+	 */
+	public $image_urls = array();
+
+	/**
+	 * Responses to the image downloads, keyed by URL.
+	 *
+	 * @var array<string, array<string, mixed>|WP_Error>
+	 */
+	public $downloads = array();
+
 	public function import_template( $name, $path ) {
 		$this->imported = json_decode( file_get_contents( $path ), true );
+		foreach ( $this->image_urls as $url ) {
+			$this->downloads[ $url ] = wp_safe_remote_get( $url, array( 'timeout' => 1 ) );
+		}
 
 		return $this->result;
 	}
@@ -65,6 +83,8 @@ class Testable_Zelle_Importer extends Zelle_Importer {
  * Test the Zelle front page migration.
  */
 class Zelle_Import_Test extends WP_UnitTestCase {
+	use Registered_Address_Pin;
+
 	/**
 	 * @var string
 	 */
@@ -117,14 +137,16 @@ class Zelle_Import_Test extends WP_UnitTestCase {
 	/**
 	 * Run the migration with a controlled Elementor result.
 	 *
-	 * @param mixed $import_result What Elementor hands back.
+	 * @param mixed        $import_result What Elementor hands back.
+	 * @param list<string> $image_urls    Image URLs Elementor downloads.
 	 *
 	 * @return bool|int|WP_Error
 	 */
-	private function migrate( $import_result = array() ) {
-		$importer                 = new Testable_Zelle_Importer();
-		$importer->source         = new Zelle_Fake_Elementor_Source();
-		$importer->source->result = $import_result;
+	private function migrate( $import_result = array(), array $image_urls = array() ) {
+		$importer                     = new Testable_Zelle_Importer();
+		$importer->source             = new Zelle_Fake_Elementor_Source();
+		$importer->source->result     = $import_result;
+		$importer->source->image_urls = $image_urls;
 
 		$this->source = $importer->source;
 
@@ -512,5 +534,115 @@ class Zelle_Import_Test extends WP_UnitTestCase {
 			),
 			$response->get_data()
 		);
+	}
+
+	/**
+	 * Run the migration while recording the requests that reach a transport, which are stopped there.
+	 *
+	 * @param list<string> $image_urls Image URLs Elementor downloads.
+	 *
+	 * @return list<array{url: string, follow_redirects: bool, pin: TIOB\Importers\Helpers\Address_Pin|null}>
+	 */
+	private function migrate_recording_requests( array $image_urls ): array {
+		$requests = array();
+		$recorder = function ( &$url, &$headers, &$data, &$type, &$options ) use ( &$requests ): void {
+			$requests[] = array(
+				'url'              => $url,
+				'follow_redirects' => $options['follow_redirects'],
+				'pin'              => $this->registered_pin(),
+			);
+
+			throw new WpOrg\Requests\Exception( 'Stopped in tests.', 'tpc_test' );
+		};
+		add_action( 'requests-requests.before_request', $recorder, 10, 5 );
+
+		$this->migrate( array(), $image_urls );
+
+		remove_action( 'requests-requests.before_request', $recorder, 10 );
+
+		return $requests;
+	}
+
+	/**
+	 * Image hosts that are not public addresses.
+	 *
+	 * @return array<string, array{0: string}>
+	 */
+	public function non_public_image_urls(): array {
+		return array(
+			'link-local metadata address' => array( 'http://169.254.169.254/latest/image.jpg' ),
+			'shared address space'        => array( 'http://100.100.100.200/latest/image.jpg' ),
+			'private address'             => array( 'http://10.0.0.1/image.jpg' ),
+			'name of a loopback address'  => array( 'http://localhost/image.jpg' ),
+		);
+	}
+
+	/**
+	 * A migration image on a host that is not a public address is not requested.
+	 *
+	 * @dataProvider non_public_image_urls
+	 * @covers \TIOB\Importers\Zelle_Importer::import_zelle_frontpage
+	 *
+	 * @param string $url The image URL.
+	 *
+	 * @return void
+	 */
+	public function test_migration_image_on_a_non_public_address_is_not_requested( string $url ): void {
+		$requests = $this->migrate_recording_requests( array( $url ) );
+
+		$this->assertSame( array(), $requests );
+		$this->assertSame( 'import_file_error', $this->source->downloads[ $url ]->get_error_code() );
+	}
+
+	/**
+	 * A migration image on a host name is pinned to the checked address and does not follow redirects.
+	 *
+	 * @covers \TIOB\Importers\Zelle_Importer::import_zelle_frontpage
+	 *
+	 * @return void
+	 */
+	public function test_migration_image_is_pinned_without_redirects(): void {
+		$this->require_dns();
+
+		// A host whose addresses are fixed, unlike a CDN host's.
+		$requests = $this->migrate_recording_requests( array( 'http://dns.google/image.jpg' ) );
+
+		$this->assertCount( 1, $requests );
+		$this->assertFalse( $requests[0]['follow_redirects'] );
+		$this->assertInstanceOf( TIOB\Importers\Helpers\Address_Pin::class, $requests[0]['pin'] );
+		$this->assertContains( $requests[0]['pin']->get_resolve_entry(), array( 'dns.google:80:8.8.8.8', 'dns.google:80:8.8.4.4' ) );
+	}
+
+	/**
+	 * A migration image on the site's own host is requested without a pin, as wp_safe_remote_get() trusts that host.
+	 *
+	 * @covers \TIOB\Importers\Zelle_Importer::import_zelle_frontpage
+	 *
+	 * @return void
+	 */
+	public function test_migration_image_on_the_own_host_is_requested(): void {
+		$url = home_url( '/wp-content/uploads/image.jpg' );
+
+		$requests = $this->migrate_recording_requests( array( $url ) );
+
+		$this->assertCount( 1, $requests );
+		$this->assertSame( $url, $requests[0]['url'] );
+		$this->assertNull( $requests[0]['pin'] );
+	}
+
+	/**
+	 * Requests sent after the migration are neither pinned nor kept from following redirects.
+	 *
+	 * @covers \TIOB\Importers\Zelle_Importer::import_zelle_frontpage
+	 *
+	 * @return void
+	 */
+	public function test_requests_after_the_migration_are_not_pinned(): void {
+		$this->migrate_recording_requests( array( 'http://10.0.0.1/image.jpg' ) );
+
+		$args = apply_filters( 'http_request_args', array( 'redirection' => 5 ), 'http://example.org/' );
+
+		$this->assertSame( 5, $args['redirection'] );
+		$this->assertFalse( apply_filters( 'pre_http_request', false, $args, 'http://10.0.0.1/image.jpg' ) );
 	}
 }

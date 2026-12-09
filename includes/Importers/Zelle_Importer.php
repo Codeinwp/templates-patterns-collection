@@ -7,6 +7,7 @@
 
 namespace TIOB\Importers;
 
+use TIOB\Importers\Helpers\Pinned_Requests;
 use WP_Error;
 
 /**
@@ -98,7 +99,14 @@ class Zelle_Importer {
 
 		$elementor = $this->get_elementor_source();
 
-		$el_template_post = $elementor->import_template( $this->name, $path_to_file );
+		// Elementor downloads the template's images, whose URLs come from stored theme mods.
+		$pinned_requests = new Pinned_Requests();
+		$pinned_requests->start();
+		try {
+			$el_template_post = $elementor->import_template( $this->name, $path_to_file );
+		} finally {
+			$pinned_requests->stop();
+		}
 
 		if ( file_exists( $path_to_file ) ) {
 			unlink( $path_to_file );
