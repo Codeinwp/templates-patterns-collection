@@ -291,6 +291,22 @@ class Content_Download_Test extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A content file URL that writes out the default port of its scheme is on the API host.
+	 *
+	 * @return void
+	 */
+	public function test_content_file_with_the_default_port_is_requested(): void {
+		$requested = array();
+		$recorder  = $this->record_requests( $requested );
+
+		$this->import_remote_content( 'https://api.themeisle.com:443/sites/test-demo/wp-content/uploads/ti-demo-data/export.xml' );
+
+		remove_filter( 'pre_http_request', $recorder, 5 );
+		$this->assertNotEmpty( $requested );
+		$this->assertStringStartsWith( 'https://api.themeisle.com:443/sites/test-demo/wp-content/uploads/ti-demo-data/export.xml', $requested[0]['url'] );
+	}
+
+	/**
 	 * A file path from the request is not imported.
 	 */
 	public function test_local_content_file_is_not_imported(): void {

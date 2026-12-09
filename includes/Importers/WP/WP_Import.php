@@ -6,8 +6,8 @@
 namespace TIOB\Importers\WP;
 
 use TIOB\Importers\Cleanup\Active_State;
-use TIOB\Importers\Helpers\Address_Pin;
 use TIOB\Importers\Helpers\Helper;
+use TIOB\Importers\Helpers\Pinned_Requests;
 use TIOB\Importers\Helpers\Safe_Unserializer;
 use TIOB\Importers\Helpers\Slug_Mapping;
 use TIOB\Logger;
@@ -882,34 +882,28 @@ class WP_Import extends WP_Importer {
 	}
 
 	/**
-	 * Download an attachment into a file, connecting only to the public address its host resolves to.
+	 * Download an attachment into a file, connecting only to the public addresses its host and redirects resolve to.
 	 *
 	 * @param string $url  The attachment URL.
 	 * @param string $file The file to write to.
 	 *
-	 * @return array<string, mixed>|WP_Error The response, or an error when the address is not public or cannot be pinned.
+	 * @return array<string, mixed>|WP_Error The response, or an error when an address is not public or cannot be pinned.
 	 */
 	private function download_to_file( $url, $file ) {
-		$pin = Address_Pin::for_url( $url );
-		if ( is_wp_error( $pin ) ) {
-			$this->logger->log( $pin->get_error_message() );
-
-			return $pin;
+		$pinned_requests = new Pinned_Requests();
+		$pinned_requests->start();
+		try {
+			return wp_safe_remote_get(
+				$url,
+				array(
+					'timeout'  => 300,
+					'stream'   => true,
+					'filename' => $file,
+				)
+			);
+		} finally {
+			$pinned_requests->stop();
 		}
-
-		$pin->add();
-		$response = wp_safe_remote_get(
-			$url,
-			array(
-				'timeout'     => 300,
-				'stream'      => true,
-				'filename'    => $file,
-				'redirection' => 0,
-			)
-		);
-		$pin->remove();
-
-		return $response;
 	}
 
 	/**

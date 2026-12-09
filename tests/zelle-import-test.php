@@ -10,6 +10,7 @@ use TIOB\Rest_Server;
 
 require_once dirname( __FILE__ ) . '/../includes/Importers/Zelle_Importer.php';
 require_once __DIR__ . '/fixtures/registered-address-pin.php';
+require_once __DIR__ . '/fixtures/redirecting-server.php';
 
 /**
  * Stands in for Elementor's local template source.
@@ -84,6 +85,7 @@ class Testable_Zelle_Importer extends Zelle_Importer {
  */
 class Zelle_Import_Test extends WP_UnitTestCase {
 	use Registered_Address_Pin;
+	use Redirecting_Server;
 
 	/**
 	 * @var string
@@ -109,6 +111,7 @@ class Zelle_Import_Test extends WP_UnitTestCase {
 	}
 
 	public function tear_down() {
+		$this->stop_server();
 		if ( file_exists( $this->template_path ) ) {
 			unlink( $this->template_path );
 		}
@@ -537,24 +540,16 @@ class Zelle_Import_Test extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Run the migration while recording the requests that reach a transport, which are stopped there.
+	 * Run the migration while recording the requests that reach a transport, which are stopped there unless sent to the given host.
 	 *
 	 * @param list<string> $image_urls Image URLs Elementor downloads.
+	 * @param string       $sent_host  A host whose requests are sent on.
 	 *
 	 * @return list<array{url: string, follow_redirects: bool, pin: TIOB\Importers\Helpers\Address_Pin|null}>
 	 */
-	private function migrate_recording_requests( array $image_urls ): array {
+	private function migrate_recording_requests( array $image_urls, string $sent_host = '' ): array {
 		$requests = array();
-		$recorder = function ( &$url, &$headers, &$data, &$type, &$options ) use ( &$requests ): void {
-			$requests[] = array(
-				'url'              => $url,
-				'follow_redirects' => $options['follow_redirects'],
-				'pin'              => $this->registered_pin(),
-			);
-
-			throw new WpOrg\Requests\Exception( 'Stopped in tests.', 'tpc_test' );
-		};
-		add_action( 'requests-requests.before_request', $recorder, 10, 5 );
+		$recorder = $this->record_transport_requests( $requests, $sent_host );
 
 		$this->migrate( array(), $image_urls );
 
@@ -595,22 +590,93 @@ class Zelle_Import_Test extends WP_UnitTestCase {
 	}
 
 	/**
-	 * A migration image on a host name is pinned to the checked address and does not follow redirects.
+	 * A migration image on a host name is pinned to the checked address.
 	 *
 	 * @covers \TIOB\Importers\Zelle_Importer::import_zelle_frontpage
 	 *
 	 * @return void
 	 */
-	public function test_migration_image_is_pinned_without_redirects(): void {
+	public function test_migration_image_is_pinned_to_the_checked_address(): void {
 		$this->require_dns();
 
 		// A host whose addresses are fixed, unlike a CDN host's.
 		$requests = $this->migrate_recording_requests( array( 'http://dns.google/image.jpg' ) );
 
 		$this->assertCount( 1, $requests );
-		$this->assertFalse( $requests[0]['follow_redirects'] );
+		$this->assertTrue( $requests[0]['follow_redirects'] );
 		$this->assertInstanceOf( TIOB\Importers\Helpers\Address_Pin::class, $requests[0]['pin'] );
 		$this->assertContains( $requests[0]['pin']->get_resolve_entry(), array( 'dns.google:80:8.8.8.8', 'dns.google:80:8.8.4.4' ) );
+	}
+
+	/**
+	 * A migration image that the site's own host redirects within itself is downloaded.
+	 *
+	 * @covers \TIOB\Importers\Zelle_Importer::import_zelle_frontpage
+	 *
+	 * @return void
+	 */
+	public function test_migration_image_redirected_on_the_own_host_is_downloaded(): void {
+		$url = $this->start_server() . '/to-own.jpg';
+
+		$requests = $this->migrate_recording_requests( array( $url ), '127.0.0.1' );
+
+		$this->assertCount( 2, $requests );
+		$this->assertSame( 200, wp_remote_retrieve_response_code( $this->source->downloads[ $url ] ) );
+		$this->assertSame( 'GIF89a', substr( wp_remote_retrieve_body( $this->source->downloads[ $url ] ), 0, 6 ) );
+	}
+
+	/**
+	 * Redirects of an image to hosts that are not public addresses.
+	 *
+	 * @return array<string, array{0: string}>
+	 */
+	public function non_public_redirects(): array {
+		return array(
+			'link-local metadata address' => array( '/to-metadata.jpg' ),
+			'shared address space'        => array( '/to-shared.jpg' ),
+		);
+	}
+
+	/**
+	 * A migration image redirected to a host that is not a public address is not requested there, even where WordPress allows the host.
+	 *
+	 * @dataProvider non_public_redirects
+	 * @covers \TIOB\Importers\Zelle_Importer::import_zelle_frontpage
+	 *
+	 * @param string $path The path the server redirects.
+	 *
+	 * @return void
+	 */
+	public function test_migration_image_redirect_to_a_non_public_address_is_not_followed( string $path ): void {
+		$url = $this->start_server() . $path;
+		// Older WordPress releases allow these ranges, as a site may through this filter.
+		add_filter( 'http_request_host_is_external', '__return_true' );
+
+		$requests = $this->migrate_recording_requests( array( $url ), '127.0.0.1' );
+
+		remove_filter( 'http_request_host_is_external', '__return_true' );
+		$this->assertCount( 1, $requests );
+		$this->assertSame( 'Remote server address is not public', $this->source->downloads[ $url ]->get_error_message() );
+	}
+
+	/**
+	 * A migration image redirected to a host name is pinned to the address checked for that host.
+	 *
+	 * @covers \TIOB\Importers\Zelle_Importer::import_zelle_frontpage
+	 *
+	 * @return void
+	 */
+	public function test_migration_image_redirect_is_pinned_to_the_checked_address(): void {
+		$this->require_dns();
+		$url = $this->start_server() . '/to-dns.jpg';
+
+		$requests = $this->migrate_recording_requests( array( $url ), '127.0.0.1' );
+
+		$this->assertCount( 2, $requests );
+		$this->assertNull( $requests[0]['pin'] );
+		$this->assertSame( 'http://dns.google/image.jpg', $requests[1]['url'] );
+		$this->assertInstanceOf( TIOB\Importers\Helpers\Address_Pin::class, $requests[1]['pin'] );
+		$this->assertContains( $requests[1]['pin']->get_resolve_entry(), array( 'dns.google:80:8.8.8.8', 'dns.google:80:8.8.4.4' ) );
 	}
 
 	/**
@@ -631,7 +697,7 @@ class Zelle_Import_Test extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Requests sent after the migration are neither pinned nor kept from following redirects.
+	 * Requests and redirects sent after the migration are not pinned.
 	 *
 	 * @covers \TIOB\Importers\Zelle_Importer::import_zelle_frontpage
 	 *
@@ -640,9 +706,7 @@ class Zelle_Import_Test extends WP_UnitTestCase {
 	public function test_requests_after_the_migration_are_not_pinned(): void {
 		$this->migrate_recording_requests( array( 'http://10.0.0.1/image.jpg' ) );
 
-		$args = apply_filters( 'http_request_args', array( 'redirection' => 5 ), 'http://example.org/' );
-
-		$this->assertSame( 5, $args['redirection'] );
-		$this->assertFalse( apply_filters( 'pre_http_request', false, $args, 'http://10.0.0.1/image.jpg' ) );
+		$this->assertFalse( apply_filters( 'pre_http_request', false, array(), 'http://10.0.0.1/image.jpg' ) );
+		$this->assertFalse( has_action( 'requests-requests.before_redirect' ) );
 	}
 }

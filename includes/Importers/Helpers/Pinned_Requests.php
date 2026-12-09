@@ -1,6 +1,6 @@
 <?php
 /**
- * Pin the requests another library sends during an import.
+ * Pin the requests sent during an import.
  *
  * @package templates-patterns-collection
  */
@@ -12,7 +12,7 @@ use WP_Error;
 /**
  * Class Pinned_Requests
  *
- * Between start() and stop(), every request connects only to the address checked for its host, and does not follow redirects.
+ * Between start() and stop(), every request and every redirect it follows connects only to the address checked for its host.
  */
 class Pinned_Requests {
 
@@ -29,8 +29,8 @@ class Pinned_Requests {
 	 * @return void
 	 */
 	public function start() {
-		add_filter( 'http_request_args', array( $this, 'refuse_redirects' ), PHP_INT_MAX );
 		add_filter( 'pre_http_request', array( $this, 'pin' ), PHP_INT_MAX, 3 );
+		add_action( 'requests-requests.before_redirect', array( $this, 'pin_redirect' ) );
 		add_action( 'http_api_debug', array( $this, 'unpin' ) );
 	}
 
@@ -40,23 +40,10 @@ class Pinned_Requests {
 	 * @return void
 	 */
 	public function stop() {
-		remove_filter( 'http_request_args', array( $this, 'refuse_redirects' ), PHP_INT_MAX );
 		remove_filter( 'pre_http_request', array( $this, 'pin' ), PHP_INT_MAX );
+		remove_action( 'requests-requests.before_redirect', array( $this, 'pin_redirect' ) );
 		remove_action( 'http_api_debug', array( $this, 'unpin' ) );
 		$this->unpin();
-	}
-
-	/**
-	 * Stop a request from following redirects, whose targets are not checked.
-	 *
-	 * @param array<string, mixed> $args The request arguments.
-	 *
-	 * @return array<string, mixed>
-	 */
-	public function refuse_redirects( $args ) {
-		$args['redirection'] = 0;
-
-		return $args;
 	}
 
 	/**
@@ -78,11 +65,43 @@ class Pinned_Requests {
 			return $pin;
 		}
 
+		$this->replace_pin( $pin );
+
+		return false;
+	}
+
+	/**
+	 * Pin the redirect a request is about to follow, or stop the request.
+	 *
+	 * @param string $location The absolute URL the request is redirected to.
+	 *
+	 * @return void
+	 *
+	 * @throws \WpOrg\Requests\Exception|\Requests_Exception When the target's host reaches a non-public address or a proxy would resolve it.
+	 */
+	public function pin_redirect( $location ) {
+		$pin = Address_Pin::for_url( $location );
+		if ( is_wp_error( $pin ) ) {
+			// WordPress before 6.2 bundles Requests 1, which names its exception class without a namespace.
+			$exception = class_exists( '\WpOrg\Requests\Exception' ) ? '\WpOrg\Requests\Exception' : '\Requests_Exception';
+
+			throw new $exception( $pin->get_error_message(), $pin->get_error_code() );
+		}
+
+		$this->replace_pin( $pin );
+	}
+
+	/**
+	 * Pin the next request to a new address.
+	 *
+	 * @param Address_Pin $pin The pin.
+	 *
+	 * @return void
+	 */
+	private function replace_pin( $pin ) {
 		$this->unpin();
 		$this->pin = $pin;
 		$pin->add();
-
-		return false;
 	}
 
 	/**
