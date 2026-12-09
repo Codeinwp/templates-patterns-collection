@@ -11,7 +11,7 @@ if ( ! defined( 'TPC_E2E' ) || ! TPC_E2E || wp_get_environment_type() === 'produ
 }
 
 define( 'TPC_E2E_FIXTURES_DIR', __DIR__ . '/fixtures' );
-define( 'TPC_E2E_CONTENT_XML_URL', 'https://demo.themeisle.com/neve-charity/export.xml' );
+define( 'TPC_E2E_CONTENT_XML_URL', 'https://api.themeisle.com/sites/neve-charity/wp-content/uploads/ti-demo-data/export.xml' );
 
 // Pre-seed a valid tier-3 license so license-gated modules load from the very
 // first request. Must be in place before plugins_loaded reads it — hence file
@@ -149,6 +149,15 @@ add_filter(
 			);
 		}
 
+		// Demo content XML fetched by Content_Importer via the content_file URL
+		// that our mocked demo-data payload points here. Reuses the PHPUnit fixture.
+		if ( 0 === strpos( $url, TPC_E2E_CONTENT_XML_URL ) ) {
+			return tpc_e2e_response(
+				file_get_contents( WP_PLUGIN_DIR . '/templates-patterns-collection/tests/fixtures/export.xml' ),
+				array( 'content-type' => 'text/xml' )
+			);
+		}
+
 		// Starter sites feed (Sites_Listing::API).
 		if ( false !== strpos( $url, 'api.themeisle.com/sites/wp-json/demosites-api/sites' ) ) {
 			return tpc_e2e_response( file_get_contents( TPC_E2E_FIXTURES_DIR . '/sites.json' ) );
@@ -185,15 +194,6 @@ add_filter(
 		}
 
 		if ( false !== strpos( $url, 'demo.themeisle.com' ) ) {
-			// Demo content XML fetched by Content_Importer via the content_file URL
-			// that our mocked demo-data payload points here. Reuses the PHPUnit fixture.
-			if ( false !== strpos( $url, 'export.xml' ) ) {
-				return tpc_e2e_response(
-					file_get_contents( WP_PLUGIN_DIR . '/templates-patterns-collection/tests/fixtures/export.xml' ),
-					array( 'content-type' => 'text/xml' )
-				);
-			}
-
 			// Demo-data endpoint. Server-side safety net only — the browser fetch is
 			// mocked in the specs via page.route.
 			if ( false !== strpos( $url, 'ti-demo-data/data' ) ) {

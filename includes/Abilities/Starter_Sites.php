@@ -13,6 +13,7 @@ namespace TIOB\Abilities;
 
 use TIOB\Admin;
 use TIOB\Importers\Cleanup\Active_State;
+use TIOB\Importers\Helpers\Api_Request;
 use TIOB\Importers\Helpers\Slug_Mapping;
 use TIOB\Logger;
 use TIOB\Rest_Server;
@@ -934,7 +935,7 @@ class Starter_Sites {
 			trailingslashit( $address ) . 'wp-json/ti-demo-data/data'
 		);
 
-		$response = wp_remote_get( esc_url_raw( $url ), array( 'timeout' => 30 ) );
+		$response = Api_Request::get( esc_url_raw( Api_Request::localize_url( $url ) ), array( 'timeout' => 30 ) );
 
 		if ( is_wp_error( $response ) ) {
 			return new WP_Error( 'tpc_ability_site_data', $response->get_error_message(), array( 'status' => 502 ) );

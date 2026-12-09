@@ -7,8 +7,8 @@
 
 namespace TIOB\Importers;
 
-use TIOB\Admin;
 use TIOB\Importers\Cleanup\Active_State;
+use TIOB\Importers\Helpers\Api_Request;
 use TIOB\Importers\Helpers\Helper;
 use TIOB\Importers\Helpers\Importer_Alterator;
 use TIOB\Importers\Helpers\Slug_Mapping;
@@ -73,8 +73,8 @@ class Content_Importer {
 			);
 		}
 
-		if ( ! isset( $body['source'] ) || empty( $body['source'] ) ) {
-			$this->logger->log( 'No source defined for the import.' );
+		if ( ! isset( $body['source'] ) || $body['source'] !== 'remote' ) {
+			$this->logger->log( 'Only remote content files can be imported.' );
 
 			return new WP_REST_Response(
 				array(
@@ -93,38 +93,41 @@ class Content_Importer {
 		require_once( ABSPATH . 'wp-admin/includes/image.php' );
 		require_once( ABSPATH . 'wp-admin/includes/media.php' );
 
-		if ( $body['source'] === 'remote' ) {
-			$this->logger->log( 'Saving remote XML', 'progress' );
+		$content_file_url = Api_Request::localize_url( $content_file_url );
+		if ( ! Api_Request::is_api_url( $content_file_url ) ) {
+			$this->logger->log( 'The content file is not hosted on the starter sites API.' );
 
-			$request_args = array(
-				'headers' => array(
-					'User-Agent' => 'WordPress/' . md5( get_site_url() ),
-					'Origin'     => get_site_url(),
-				),
+			return new WP_REST_Response(
+				array(
+					'data'    => 'ti__ob_remote_err_4',
+					'success' => false,
+				)
 			);
-
-			if ( defined( 'TPC_REPLACE_API_SRC' ) && TPC_REPLACE_API_SRC === true ) {
-				$api_src          = defined( 'TPC_API_SRC' ) && ! empty( TPC_API_SRC ) ? TPC_API_SRC : Admin::API;
-				$content_file_url = str_replace( Admin::API, $api_src, $content_file_url );
-			}
-			$content = $this->download_content_file( add_query_arg( 'key', apply_filters( 'product_neve_license_key', 'free' ), $content_file_url ), $request_args );
-
-			if ( is_wp_error( $content ) ) {
-				$this->logger->log( "Error downloading the remote file: {$content->get_error_message()}." );
-
-				return new WP_REST_Response(
-					array(
-						'data'    => 'ti__ob_remote_err_3',
-						'success' => false,
-					)
-				);
-			}
-			$content_file_path = $this->save_xhr_return_path( $content );
-			$this->logger->log( "Saved remote XML at path {$content_file_path}.", 'success' );
-		} else {
-			$this->logger->log( 'Using local XML.', 'success' );
-			$content_file_path = $content_file_url;
 		}
+
+		$this->logger->log( 'Saving remote XML', 'progress' );
+
+		$request_args = array(
+			'headers' => array(
+				'User-Agent' => 'WordPress/' . md5( get_site_url() ),
+				'Origin'     => get_site_url(),
+			),
+		);
+
+		$content = $this->download_content_file( add_query_arg( 'key', apply_filters( 'product_neve_license_key', 'free' ), $content_file_url ), $request_args );
+
+		if ( is_wp_error( $content ) ) {
+			$this->logger->log( "Error downloading the remote file: {$content->get_error_message()}." );
+
+			return new WP_REST_Response(
+				array(
+					'data'    => 'ti__ob_remote_err_3',
+					'success' => false,
+				)
+			);
+		}
+		$content_file_path = $this->save_xhr_return_path( $content );
+		$this->logger->log( "Saved remote XML at path {$content_file_path}.", 'success' );
 
 		$this->logger->log( 'Starting content import...', 'progress' );
 		$import_status = $this->import_file( $content_file_path, $body, $page_builder );
@@ -140,9 +143,7 @@ class Content_Importer {
 			);
 		}
 
-		if ( $body['source'] === 'remote' ) {
-			unlink( $content_file_path );
-		}
+		unlink( $content_file_path );
 
 		do_action( 'themeisle_ob_after_xml_import' );
 
@@ -203,7 +204,7 @@ class Content_Importer {
 
 		$response = null;
 		for ( $attempt = 1; $attempt <= 2; $attempt ++ ) {
-			$response = wp_remote_get( $url, $request_args );
+			$response = Api_Request::get( $url, $request_args );
 			$code     = is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response );
 			if ( ! is_wp_error( $response ) && ( $code < 200 || $code > 299 ) ) {
 				$response = new WP_Error( 'ti__ob_content_file_http_error', "The remote file request returned HTTP {$code}." );

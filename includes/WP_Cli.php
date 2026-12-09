@@ -11,6 +11,7 @@
 namespace TIOB;
 
 use TIOB\Importers\Content_Importer;
+use TIOB\Importers\Helpers\Api_Request;
 use TIOB\Importers\Helpers\Helper;
 use TIOB\Importers\Helpers\Slug_Mapping;
 use TIOB\Importers\Plugin_Importer;
@@ -388,9 +389,10 @@ class WP_Cli {
 	 */
 	private function get_starter_site_xml( $site, $json ) {
 		set_time_limit( 0 );
-		\WP_CLI::line( 'Saving... ' . $json['content_file'] );
-		$response_file     = wp_remote_get( $json['content_file'] );
-		$content_file_path = $this->content_importer->save_xhr_return_path( wp_remote_retrieve_body( $response_file ) );
+		$content_file = Api_Request::localize_url( isset( $json['content_file'] ) ? $json['content_file'] : '' );
+		\WP_CLI::line( 'Saving... ' . $content_file );
+		$content           = $this->get_api_body( $content_file, 'Cannot get the content file.' );
+		$content_file_path = $this->content_importer->save_xhr_return_path( $content );
 		\WP_CLI::line( 'Saved content file in ' . $content_file_path );
 
 		return $content_file_path;
@@ -404,15 +406,33 @@ class WP_Cli {
 	 * @return array
 	 */
 	private function get_starter_site_json( $site ) {
-		$request       = wp_remote_get( $site['url'] . 'wp-json/ti-demo-data/data' );
-		$response_code = wp_remote_retrieve_response_code( $request );
-		if ( $response_code !== 200 || empty( $request['body'] ) || ! isset( $request['body'] ) ) {
-			\WP_CLI::warning( 'Cannot get site json data.' );
+		$address = ! empty( $site['remote_url'] ) ? $site['remote_url'] : ( isset( $site['url'] ) ? $site['url'] : '' );
+		$json    = json_decode( $this->get_api_body( Api_Request::localize_url( trailingslashit( $address ) . 'wp-json/ti-demo-data/data' ), 'Cannot get site json data.' ), true );
+		if ( ! is_array( $json ) ) {
+			\WP_CLI::error( 'Cannot get site json data.' );
 		}
 
-		$json = json_decode( $request['body'], true );
-
 		return $json;
+	}
+
+	/**
+	 * Get the body of a starter sites API URL, ending the command when the request fails.
+	 *
+	 * @param mixed  $url           The URL.
+	 * @param string $error_message The message shown when the request fails.
+	 *
+	 * @return string
+	 */
+	private function get_api_body( $url, $error_message ) {
+		$response = Api_Request::get( $url );
+		if ( is_wp_error( $response ) ) {
+			\WP_CLI::error( $error_message . ' ' . $response->get_error_message() );
+		}
+		if ( (int) wp_remote_retrieve_response_code( $response ) !== 200 ) {
+			\WP_CLI::error( $error_message );
+		}
+
+		return wp_remote_retrieve_body( $response );
 	}
 }
 

@@ -7,6 +7,8 @@ namespace TIOB\Importers\WP;
 
 use TIOB\Importers\Cleanup\Active_State;
 use TIOB\Importers\Helpers\Helper;
+use TIOB\Importers\Helpers\Pinned_Requests;
+use TIOB\Importers\Helpers\Safe_Unserializer;
 use TIOB\Importers\Helpers\Slug_Mapping;
 use TIOB\Logger;
 use WP_Error;
@@ -355,7 +357,7 @@ class WP_Import extends WP_Importer {
 				continue;
 			}
 			// Export gets meta straight from the DB so could have a serialized string
-			$value = maybe_unserialize( $meta['value'] );
+			$value = Safe_Unserializer::unserialize( $meta['value'] );
 			add_term_meta( $term_id, $key, $value );
 			/**
 			 * Fires after term meta is imported.
@@ -580,7 +582,7 @@ class WP_Import extends WP_Importer {
 					if ( $key ) {
 						// export gets meta straight from the DB so could have a serialized string
 						if ( ! $value ) {
-							$value = maybe_unserialize( $meta['value'] );
+							$value = Safe_Unserializer::unserialize( $meta['value'] );
 						}
 						if ( $key === '_elementor_data' ) {
 							$this->logger->log( 'Filtering elementor meta...', 'progress' );
@@ -682,7 +684,7 @@ class WP_Import extends WP_Importer {
 			$_menu_item_menu_item_parent                           = 0;
 		}
 		// wp_update_nav_menu_item expects CSS classes as a space separated string
-		$_menu_item_classes = maybe_unserialize( $_menu_item_classes );
+		$_menu_item_classes = Safe_Unserializer::unserialize( $_menu_item_classes );
 		if ( is_array( $_menu_item_classes ) ) {
 			$_menu_item_classes = implode( ' ', $_menu_item_classes );
 		}
@@ -824,14 +826,7 @@ class WP_Import extends WP_Importer {
 			return new WP_Error( 'upload_dir_error', $upload['error'] );
 		}
 		// fetch the remote url and write it to the placeholder file
-		$remote_response = wp_safe_remote_get(
-			$url,
-			array(
-				'timeout'  => 300,
-				'stream'   => true,
-				'filename' => $upload['file'],
-			)
-		);
+		$remote_response = $this->download_to_file( $url, $upload['file'] );
 		$headers         = wp_remote_retrieve_headers( $remote_response );
 		// request failed
 		if ( ! $headers ) {
@@ -884,6 +879,31 @@ class WP_Import extends WP_Importer {
 		$this->logger->log( 'Fetched remote attachment.', 'success' );
 
 		return $upload;
+	}
+
+	/**
+	 * Download an attachment into a file, connecting only to the public addresses its host and redirects resolve to.
+	 *
+	 * @param string $url  The attachment URL.
+	 * @param string $file The file to write to.
+	 *
+	 * @return array<string, mixed>|WP_Error The response, or an error when an address is not public or cannot be pinned.
+	 */
+	private function download_to_file( $url, $file ) {
+		$pinned_requests = new Pinned_Requests();
+		$pinned_requests->start();
+		try {
+			return wp_safe_remote_get(
+				$url,
+				array(
+					'timeout'  => 300,
+					'stream'   => true,
+					'filename' => $file,
+				)
+			);
+		} finally {
+			$pinned_requests->stop();
+		}
 	}
 
 	/**
