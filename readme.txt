@@ -39,7 +39,7 @@ The plugin contacts ThemeIsle's service to fetch the starter-sites and templates
 
 ##### [Version 1.4.10](https://github.com/Codeinwp/templates-patterns-collection/compare/v1.4.9...v1.4.10) (2026-12-09)
 
-- Enhanced security
+- Enhanced security (credits to Aaron - WellKnown)
 - Updated dependencies
 
 
